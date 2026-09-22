@@ -764,6 +764,7 @@ function scheduleDriveSave(){
   saveTimer = setTimeout(()=>{ if(accessToken) saveToDrive(); }, 1500);
 }
 function persist(){
+  state.lastModified = new Date().toISOString();
   saveLocal();
   renderAll();
   scheduleDriveSave();
@@ -811,16 +812,38 @@ async function loadFromDrive(){
     const res = await fetch(`https://www.googleapis.com/drive/v3/files/${driveFileId}?alt=media`, {
       headers: { Authorization: `Bearer ${accessToken}` }
     });
+    if(!res.ok){
+      console.error('Erro ao carregar do Drive:', res.status, await res.text());
+      document.getElementById('driveLabel').textContent = 'Drive: erro ao carregar (' + res.status + ')';
+      return;
+    }
     const remote = await res.json();
     if(remote && Array.isArray(remote.edicoes)){
-      // merge simples: usa o remoto se tiver mais itens, senão mantém local e sobrescreve o Drive
-      if(remote.edicoes.length >= state.edicoes.length){
+      // Merge por data real de modificação — nunca por quantidade de itens, porque
+      // editar o texto de uma edição já existente não muda a contagem, e comparar só
+      // por quantidade já causou perda de trabalho (a cópia antiga do Drive
+      // "vencendo" e sobrescrevendo edições locais mais recentes).
+      const localTs = state.lastModified ? new Date(state.lastModified).getTime() : 0;
+      const remoteTs = remote.lastModified ? new Date(remote.lastModified).getTime() : 0;
+      if(remoteTs > localTs){
         state = remote;
         if(!Array.isArray(state.blocosCustom)) state.blocosCustom = [];
         saveLocal();
         renderAll();
-      } else {
+        document.getElementById('driveLabel').textContent = 'Drive: conectado (usando versão do Drive, mais recente)';
+      } else if(localTs > remoteTs){
         await saveToDrive();
+      } else {
+        // Sem timestamp em nenhum dos dois lados (dado antigo, de antes desta correção):
+        // só então cai no critério antigo, como último recurso.
+        if(remote.edicoes.length > state.edicoes.length){
+          state = remote;
+          if(!Array.isArray(state.blocosCustom)) state.blocosCustom = [];
+          saveLocal();
+          renderAll();
+        } else {
+          await saveToDrive();
+        }
       }
     }
   }catch(e){ console.error('Erro ao carregar do Drive', e); }
@@ -850,10 +873,36 @@ async function saveToDrive(manual){
       },
       body
     });
+
+    if(!res.ok){
+      const errText = await res.text();
+      console.error('Erro ao salvar no Drive:', res.status, errText);
+      if(res.status === 401){
+        // Token expirado no meio da edição — nunca perde o trabalho: já está salvo no
+        // localStorage (saveLocal roda antes de chegar aqui). Tenta reconectar sozinho,
+        // sem popup, e sinaliza claramente que ainda não sincronizou.
+        accessToken = null;
+        document.getElementById('driveLabel').textContent = '⚠️ Drive: sessão expirou — reconectando...';
+        try{
+          tokenClient.requestAccessToken({ prompt: '' });
+        }catch(e2){
+          document.getElementById('driveLabel').textContent = '⚠️ Drive: sessão expirou — clique em "Conectar Drive"';
+        }
+      } else {
+        document.getElementById('driveLabel').textContent = '⚠️ Drive: erro ao salvar (' + res.status + ') — seu trabalho está salvo neste navegador, tentando de novo';
+        scheduleDriveSave();
+      }
+      return;
+    }
+
     const data = await res.json();
     if(data.id) driveFileId = data.id;
     document.getElementById('driveLabel').textContent = manual ? 'Drive: sincronizado agora' : 'Drive: conectado';
-  }catch(e){ console.error('Erro ao salvar no Drive', e); }
+  }catch(e){
+    console.error('Erro ao salvar no Drive', e);
+    document.getElementById('driveLabel').textContent = '⚠️ Drive: falha de conexão — seu trabalho está salvo neste navegador, tentando de novo';
+    scheduleDriveSave();
+  }
 }
 
 /* ---------- Navegação por abas ---------- */
@@ -959,8 +1008,10 @@ function parseRoteiroHTML(html){
       const strong = box.querySelector('strong, b');
       const titulo = strong ? strong.textContent.trim() : (box.textContent.split('\n')[0] || '').trim();
       let resto = box.textContent.replace(titulo,'').trim();
+      const duracaoMatch = resto.match(/\d{1,2}:\d{2}/);
+      const duracao = duracaoMatch ? duracaoMatch[0] : '';
       let artista = resto.split(/[—·]/)[0].replace(/\(.*?\)/g,'').replace(/\d{1,2}:\d{2}/g,'').trim();
-      if(titulo) roteiro.push({ tipo:'musica', titulo, artista });
+      if(titulo) roteiro.push({ tipo:'musica', titulo, artista, duracao });
     });
   });
 
@@ -1782,7 +1833,7 @@ function imprimirEdicao(id){
   // ---- Folha de rosto: tabela-resumo na ordem real de execução (bloco + música(s) que segue) ----
   const linhasResumo = paginas.map((p,i)=>{
     const musicaHtml = p.musicas.length
-      ? p.musicas.map(m=>`🎵 ${escapeHtml([m.titulo,m.artista].filter(Boolean).join(' — '))}`).join('<br>')
+      ? p.musicas.map(m=>`🎵 ${escapeHtml([m.titulo,m.artista].filter(Boolean).join(' — '))}${m.duracao ? ' <span style="color:#999;">('+escapeHtml(m.duracao)+')</span>' : ''}`).join('<br>')
       : '<span style="color:#bbb;">—</span>';
     const audioHtml = p.duracaoAudio || p.tema
       ? `🎙️ Áudio gravado${p.tema? ': '+escapeHtml(p.tema):''}${p.duracaoAudio? ' ('+escapeHtml(p.duracaoAudio)+')':''}`
@@ -1803,7 +1854,7 @@ function imprimirEdicao(id){
     const musicasHtml = p.musicas.map(m=>{
       const titulo = (m.titulo||'').trim();
       return `<div class="musica-box">
-        <div class="rotulo">🎵 ENTRA MÚSICA — ${escapeHtml(titulo.toUpperCase())}</div>
+        <div class="rotulo">🎵 ENTRA MÚSICA — ${escapeHtml(titulo.toUpperCase())}${m.duracao ? ' · '+escapeHtml(m.duracao) : ''}</div>
         <span class="nome-musica">${escapeHtml(titulo)}</span>
         <div class="artista">${escapeHtml(m.artista||'')}</div>
       </div>`;
