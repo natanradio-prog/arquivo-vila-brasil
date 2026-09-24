@@ -494,10 +494,6 @@
     <div class="form-section">
       <h3>Roteiro (ordem de execução)</h3>
       <p style="font-size:12px; color:var(--ink-soft); margin:-6px 0 14px;">Monte o roteiro na ordem real do programa: clique no "+" no ponto exato onde algo deve entrar — início, entre dois itens, ou no fim — e escolha o bloco ou a música. Dá pra inserir ou trocar algo no meio do roteiro sem precisar mover nada depois.</p>
-      <div style="display:flex; align-items:center; gap:8px; margin-bottom:12px;">
-        <label for="fVinhetaAbertura" style="font-size:12.5px; color:var(--ink-soft);">🎺 Vinheta de abertura (antes do primeiro item, mm:ss):</label>
-        <input type="text" id="fVinhetaAbertura" value="1:05" style="width:70px; padding:5px 8px; border-radius:4px; border:1.5px solid var(--thread); background:var(--card); font-family:'IBM Plex Mono',monospace; font-size:13px;">
-      </div>
       <div id="sequenciaRows"></div>
       <div id="totalTempoRoteiro" class="total-tempo-bar"></div>
       <div style="display:flex; gap:10px; margin-top:10px; flex-wrap:wrap; align-items:center;">
@@ -1173,7 +1169,6 @@ function contarPalavrasEditor(texto){
 // Recalibrado em 31/08 a partir de 4 trechos reais gravados (1335 palavras em 8min34s,
 // variação real de ~141 a ~185 palavras/min). Substitui o valor antigo de 86 ppm.
 const PALAVRAS_POR_MINUTO = 163;
-const VINHETA_ABERTURA_PADRAO_SEGUNDOS = 65; // 1:05 — mesmo padrão usado no campo da Nova Edição
 
 /* ================================================================
    INTEGRAÇÃO COM A API CLAUDE (Anthropic) — geração de rascunho por bloco
@@ -1303,9 +1298,8 @@ function formatarSegundos(totalSegundos){
     ? `${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`
     : `${m}:${String(s).padStart(2,'0')}`;
 }
-function calcularDuracaoTotalRoteiro(roteiro, vinhetaStr){
+function calcularDuracaoTotalRoteiro(roteiro){
   let segundosTexto = 0, segundosMusica = 0, segundosAudio = 0, musicasSemDuracao = 0;
-  const segundosVinheta = parseDuracaoParaSegundos(vinhetaStr) || 0;
   (roteiro||[]).forEach(item=>{
     if(item.tipo === 'bloco'){
       segundosTexto += (contarPalavrasEditor(item.texto) / PALAVRAS_POR_MINUTO) * 60;
@@ -1315,13 +1309,12 @@ function calcularDuracaoTotalRoteiro(roteiro, vinhetaStr){
       else musicasSemDuracao++;
     }
   });
-  return { segundosTexto, segundosMusica, segundosAudio, segundosVinheta, totalSegundos: segundosVinheta + segundosTexto + segundosMusica + segundosAudio, musicasSemDuracao };
+  return { segundosTexto, segundosMusica, segundosAudio, totalSegundos: segundosTexto + segundosMusica + segundosAudio, musicasSemDuracao };
 }
 
 function atualizarMarcadoresTempo(){
-  const vinhetaSegundos = parseDuracaoParaSegundos(document.getElementById('fVinhetaAbertura').value.trim());
   const rows = [...document.querySelectorAll('#sequenciaRows .seq-row')];
-  let acumulado = vinhetaSegundos;
+  let acumulado = 0;
   rows.forEach(row=>{
     const marker = row.querySelector('.seq-time-marker');
     if(marker) marker.textContent = formatarSegundos(acumulado);
@@ -1341,7 +1334,6 @@ function atualizarTotalTempo(){
   const el = document.getElementById('totalTempoRoteiro');
   if(!el) return;
   atualizarMarcadoresTempo();
-  const segundosVinheta = parseDuracaoParaSegundos(document.getElementById('fVinhetaAbertura').value.trim());
   const rows = [...document.querySelectorAll('#sequenciaRows .seq-row')];
   let segundosTexto = 0, segundosMusica = 0, segundosAudio = 0, musicasSemDuracao = 0;
   rows.forEach(row=>{
@@ -1358,7 +1350,7 @@ function atualizarTotalTempo(){
       else musicasSemDuracao++;
     }
   });
-  const totalSegundos = segundosVinheta + segundosTexto + segundosMusica + segundosAudio;
+  const totalSegundos = segundosTexto + segundosMusica + segundosAudio;
   // Faixa-alvo do programa completo: 1h50 a 1h55 (110 a 115 minutos)
   const FAIXA_MIN_SEGUNDOS = 110*60;
   const FAIXA_MAX_SEGUNDOS = 115*60;
@@ -1369,7 +1361,7 @@ function atualizarTotalTempo(){
   el.classList.toggle('abaixo', abaixoDaFaixa);
   el.innerHTML =
     `<strong>${formatarSegundos(totalSegundos)}</strong> de duração estimada ` +
-    `(${formatarSegundos(segundosVinheta)} de vinheta + ${formatarSegundos(segundosTexto)} de locução + ${formatarSegundos(segundosMusica)} de música` +
+    `(${formatarSegundos(segundosTexto)} de locução + ${formatarSegundos(segundosMusica)} de música` +
     (segundosAudio ? ` + ${formatarSegundos(segundosAudio)} de áudio gravado/comercial` : '') + `)` +
     (musicasSemDuracao ? ` · ${musicasSemDuracao} música${musicasSemDuracao>1?'s':''} sem duração informada` : '') +
     (acimaDaFaixa ? ` · acima da faixa-alvo de 1h50–1h55` : '') +
@@ -1597,7 +1589,6 @@ function resetForm(){
   document.getElementById('fNumero').value = '';
   document.getElementById('fTema').value = '';
   document.getElementById('fObs').value = '';
-  document.getElementById('fVinhetaAbertura').value = '1:05';
   renderSequenciaInicial([{ tipo:'bloco', chave:'abertura', texto:'' }]);
 }
 
@@ -1618,7 +1609,6 @@ document.getElementById('btnSalvar').addEventListener('click', ()=>{
     data: document.getElementById('fData').value,
     tema,
     roteiro,
-    vinhetaAbertura: document.getElementById('fVinhetaAbertura').value.trim() || '1:05',
     obs: document.getElementById('fObs').value,
     criadoEm: Date.now()
   };
@@ -1725,7 +1715,7 @@ function renderLista(){
       </div>`;
     }).join('');
 
-    const duracao = calcularDuracaoTotalRoteiro(roteiro, e.vinhetaAbertura);
+    const duracao = calcularDuracaoTotalRoteiro(roteiro);
     const duracaoHtml = duracao.totalSegundos > 0
       ? `<span class="card-duracao">⏱ ${formatarSegundos(duracao.totalSegundos)}${duracao.musicasSemDuracao ? ' (aprox.)' : ''}</span>`
       : '';
@@ -1772,7 +1762,6 @@ function editarEdicao(id){
   document.getElementById('fNumero').value = e.numero || '';
   document.getElementById('fTema').value = e.tema || '';
   document.getElementById('fObs').value = e.obs || '';
-  document.getElementById('fVinhetaAbertura').value = e.vinhetaAbertura || '1:05';
 
   document.getElementById('sequenciaRows').innerHTML = '';
   let roteiro = e.roteiro;
@@ -1835,8 +1824,8 @@ function imprimirEdicao(id){
     }
   });
 
-  // ---- Marcador de tempo previsto de início de cada bloco (vinheta + locução + músicas acumuladas) ----
-  let acumuladoResumo = parseDuracaoParaSegundos(e.vinhetaAbertura) || VINHETA_ABERTURA_PADRAO_SEGUNDOS;
+  // ---- Marcador de tempo previsto de início de cada bloco (locução + músicas acumuladas) ----
+  let acumuladoResumo = 0;
   const marcadoresTempo = paginas.map(p=>{
     const inicio = acumuladoResumo;
     acumuladoResumo += (contarPalavrasEditor(p.texto) / PALAVRAS_POR_MINUTO) * 60;
@@ -2075,7 +2064,6 @@ function renderSongResults(termoRaw){
 document.getElementById('songSearchInput').addEventListener('input', (e)=> renderSongResults(e.target.value));
 document.getElementById('searchGeral').addEventListener('input', renderLista);
 document.getElementById('filterTema').addEventListener('change', renderLista);
-document.getElementById('fVinhetaAbertura').addEventListener('input', atualizarTotalTempo);
 
 /* ---------- Render geral ---------- */
 function renderAll(){
