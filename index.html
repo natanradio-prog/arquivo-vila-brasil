@@ -1045,10 +1045,12 @@ function criarLinhaSequencia(item){
   row.dataset.tipo = item.tipo;
 
   if(item.tipo === 'musica'){
+    const musicaEhAudio = !!item.duracaoAudio;
     row.innerHTML = `
       <div class="seq-top">
         <span class="seq-time-marker" title="Horário previsto de início">--:--</span>
         <span class="seq-tag musica">Música</span>
+        <button type="button" class="seq-situacao" data-situacao="${item.situacao==='obra'?'obra':'ok'}" title="Situação deste evento na capa (clique pra alternar)">${item.situacao==='obra'?'🚧':'✅'}</button>
         <button type="button" class="seq-move" data-dir="-1" title="Mover para cima">▲</button>
         <button type="button" class="seq-move" data-dir="1" title="Mover para baixo">▼</button>
         <button type="button" class="seq-remove" title="Remover">×</button>
@@ -1056,10 +1058,20 @@ function criarLinhaSequencia(item){
       <div class="music-fields">
         <input type="text" class="s-titulo" placeholder="Título da música" value="${escapeHtml(item.titulo||'')}">
         <input type="text" class="s-artista" placeholder="Artista" value="${escapeHtml(item.artista||'')}">
-        <input type="text" class="s-duracao" placeholder="mm:ss" value="${escapeHtml(item.duracao||'')}" title="Duração real da faixa (ex.: 3:42)">
+        <input type="text" class="s-duracao" placeholder="mm:ss" value="${escapeHtml(item.duracao||item.duracaoAudio||'')}" title="Duração real da faixa (ex.: 3:42)">
       </div>
+      <label class="seq-audio-toggle-musica" style="display:inline-flex; align-items:center; gap:5px; font-size:12px; color:var(--ink-soft); cursor:pointer; margin-top:4px;">
+        <input type="checkbox" class="s-musica-e-audio" ${musicaEhAudio?'checked':''}> 🎙️ é áudio gravado (não concorre como evento — soma no quadro anterior, ex.: um poema recitado)
+      </label>
     `;
     row.querySelector('.s-duracao').addEventListener('input', atualizarTotalTempo);
+    row.querySelector('.s-musica-e-audio').addEventListener('change', atualizarTotalTempo);
+    row.querySelector('.seq-situacao').addEventListener('click', (ev)=>{
+      const btn = ev.currentTarget;
+      const novo = btn.dataset.situacao === 'obra' ? 'ok' : 'obra';
+      btn.dataset.situacao = novo;
+      btn.textContent = novo === 'obra' ? '🚧' : '✅';
+    });
   } else {
     const chave = item.chave || 'abertura';
     const temAudio = !!(item.duracaoAudio || item.tema) || chave === 'doutora' || chave === 'comercial';
@@ -1068,6 +1080,7 @@ function criarLinhaSequencia(item){
       <div class="seq-top">
         <span class="seq-time-marker" title="Horário previsto de início">--:--</span>
         <span class="seq-tag bloco">Bloco</span>
+        <button type="button" class="seq-situacao" data-situacao="${item.situacao==='obra'?'obra':'ok'}" title="Situação deste evento na capa (clique pra alternar)">${item.situacao==='obra'?'🚧':'✅'}</button>
         <select class="s-chave">
           ${todosBlocosParaSelect().map(([k,label])=>`<option value="${k}" ${chave===k?'selected':''}>${label}</option>`).join('')}
         </select>
@@ -1097,6 +1110,12 @@ function criarLinhaSequencia(item){
     row.querySelector('.btn-gerar-ia').addEventListener('click', ()=> gerarRascunhoBloco(row));
     row.querySelector('.btn-marcar-vermelho').addEventListener('click', ()=> marcarSelecaoVermelha(textoEl));
     row.querySelector('.btn-remover-vermelho').addEventListener('click', ()=> removerMarcacaoVermelha(textoEl));
+    row.querySelector('.seq-situacao').addEventListener('click', (ev)=>{
+      const btn = ev.currentTarget;
+      const novo = btn.dataset.situacao === 'obra' ? 'ok' : 'obra';
+      btn.dataset.situacao = novo;
+      btn.textContent = novo === 'obra' ? '🚧' : '✅';
+    });
     const audioToggle = row.querySelector('.s-tem-audio');
     const audioCampos = row.querySelector('.seq-audio-campos');
     const audioToggleWrap = row.querySelector('.seq-audio-toggle');
@@ -1298,18 +1317,157 @@ function formatarSegundos(totalSegundos){
     ? `${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`
     : `${m}:${String(s).padStart(2,'0')}`;
 }
+// ---- Cascata (capa/impressão em "um evento por linha") — ver CAPA_IMPRESSAO_CASCATA abaixo ----
+// Extrai uma duração "(m:ss)" ou "(h:mm:ss)" escrita no final do nome de um bloco avulso,
+// ex.: "Intervalo (2:00)" → "2:00". Usado só pelo formato de referência (duas extras:
+// "Intervalo (mm:ss)" + "Volta do intervalo"); o formato próprio do app (chave "comercial")
+// não depende disso, já tem seu campo de duração normal.
+function extrairDuracaoDoNome(nome){
+  const m = (nome||'').match(/\((\d{1,2}:\d{2}(?::\d{2})?)\)\s*$/);
+  return m ? m[1] : '';
+}
+// "ENTRA VINHETA" é só uma deixa de produção (cue), não é locução real — fica vermelha no
+// texto normalmente, mas não deve contar no tempo de leitura. Só desconta quando o trecho
+// marcado em vermelho ([[...]]) é exatamente essa deixa, pra não afetar nenhuma outra marcação.
+function contarPalavrasParaDuracao(texto){
+  const semCueVinheta = (texto||'').replace(/\[\[([^\]]*)\]\]/g, (m, inner) =>
+    /^\s*entra\s+vinheta\s*$/i.test(inner) ? '' : m
+  );
+  return contarPalavrasEditor(semCueVinheta);
+}
+function ehComentarioExtra(nome){ return /^coment[áa]rio\b/i.test((nome||'').trim()); }
+function ehIntervaloInicioExtra(nome){
+  const n = (nome||'').trim();
+  return /^intervalo\b/i.test(n) && !ehVoltaIntervaloExtra(n);
+}
+function ehVoltaIntervaloExtra(nome){ return /^volta\s+do\s+intervalo\b/i.test((nome||'').trim()); }
+
 function calcularDuracaoTotalRoteiro(roteiro){
   let segundosTexto = 0, segundosMusica = 0, segundosAudio = 0, musicasSemDuracao = 0;
   (roteiro||[]).forEach(item=>{
     if(item.tipo === 'bloco'){
-      segundosTexto += (contarPalavrasEditor(item.texto) / PALAVRAS_POR_MINUTO) * 60;
+      segundosTexto += (contarPalavrasParaDuracao(item.texto) / PALAVRAS_POR_MINUTO) * 60;
       if(item.duracaoAudio) segundosAudio += parseDuracaoParaSegundos(item.duracaoAudio);
     } else if(item.tipo === 'musica'){
-      if(item.duracao) segundosMusica += parseDuracaoParaSegundos(item.duracao);
+      if(item.duracaoAudio) segundosAudio += parseDuracaoParaSegundos(item.duracaoAudio);
+      else if(item.duracao) segundosMusica += parseDuracaoParaSegundos(item.duracao);
       else musicasSemDuracao++;
     }
   });
   return { segundosTexto, segundosMusica, segundosAudio, totalSegundos: segundosTexto + segundosMusica + segundosAudio, musicasSemDuracao };
+}
+
+/* ================================================================
+   CAPA_IMPRESSAO_CASCATA — construção dos "eventos" pra capa e impressão
+   (mudança de 01/12/2026, a pedido de Natan). NÃO mexe no array `roteiro`
+   nem no formato V3: só muda como agrupamos os itens já salvos pra exibir.
+   Um evento por linha: bloco, música ou intervalo. Música nunca fica presa
+   ao bloco anterior; "Comentário — ..." funde no evento aberto; o par
+   "Intervalo (mm:ss)" + "Volta do intervalo" vira um evento só; um item de
+   música com `duracaoAudio` (áudio gravado, em vez de `duracao`) funde no
+   evento anterior em vez de virar evento próprio — igual ao que já
+   acontece com blocos tipo Doutora, que já carregam o áudio no próprio item.
+================================================================ */
+function construirEventosDoRoteiro(roteiro){
+  const eventos = [];
+  let atual = null;
+  const itens = roteiro || [];
+
+  function novoEvento(ev){ eventos.push(ev); atual = ev; return ev; }
+
+  for(let idx=0; idx<itens.length; idx++){
+    const item = itens[idx];
+
+    if(item.tipo === 'bloco'){
+      const chave = item.chave || 'extra';
+      const nome = item.nome || '';
+
+      if(chave === 'extra' && ehComentarioExtra(nome)){
+        if(atual){
+          if(item.texto && item.texto.trim()) atual.comentarios.push(item.texto);
+          atual.segFala += (contarPalavrasParaDuracao(item.texto) / PALAVRAS_POR_MINUTO) * 60;
+        }
+        continue;
+      }
+
+      if(chave === 'extra' && ehIntervaloInicioExtra(nome)){
+        const duracaoNome = extrairDuracaoDoNome(nome);
+        const duracaoBase = duracaoNome ? parseDuracaoParaSegundos(duracaoNome)
+          : parseDuracaoParaSegundos(item.duracaoAudio || '');
+        let textoVolta = '';
+        const prox = itens[idx+1];
+        if(prox && prox.tipo === 'bloco' && (prox.chave||'extra') === 'extra' && ehVoltaIntervaloExtra(prox.nome)){
+          textoVolta = prox.texto || '';
+          idx++;
+        }
+        const segVolta = (contarPalavrasParaDuracao(textoVolta) / PALAVRAS_POR_MINUTO) * 60;
+        novoEvento({
+          tipoEvento: 'intervalo', chave: 'extra', label: 'Intervalo', cor: getBlocoCor('abertura'),
+          paragrafos: textoVolta.trim() ? [textoVolta] : [], card: null, comentarios: [],
+          segFala: 0, segMusicaAudio: 0, segIntervalo: duracaoBase + segVolta,
+          duracaoIntervaloLabel: formatarSegundos(duracaoBase),
+          situacao: item.situacao || 'ok'
+        });
+        continue;
+      }
+
+      const label = chave === 'extra' ? (nome || 'Bloco avulso') : (chave === 'comercial' ? 'Intervalo' : getBlocoLabel(chave));
+      const temAudioEmbutido = !!(item.duracaoAudio || item.tema);
+      const segTexto = (contarPalavrasParaDuracao(item.texto) / PALAVRAS_POR_MINUTO) * 60;
+      const isIntervaloProprio = chave === 'comercial';
+      novoEvento({
+        tipoEvento: isIntervaloProprio ? 'intervalo' : 'bloco', chave, label,
+        cor: isIntervaloProprio ? getBlocoCor('abertura') : getBlocoCor(chave),
+        paragrafos: item.texto && item.texto.trim() ? [item.texto] : [],
+        card: (temAudioEmbutido && !isIntervaloProprio) ? {
+          modo: 'audio',
+          titulo: item.tema || '',
+          artista: chave === 'doutora' ? 'Conversa com a psicóloga' : 'Gravação externa',
+          artistaReal: false, // "artista" aqui é só texto descritivo da página, não um dado real — não entra na capa
+          duracaoLabel: item.duracaoAudio || ''
+        } : null,
+        comentarios: [],
+        segFala: isIntervaloProprio ? 0 : segTexto,
+        segMusicaAudio: (temAudioEmbutido && !isIntervaloProprio) ? parseDuracaoParaSegundos(item.duracaoAudio || '') : 0,
+        segIntervalo: isIntervaloProprio ? parseDuracaoParaSegundos(item.duracaoAudio || '') : 0,
+        duracaoIntervaloLabel: isIntervaloProprio ? (item.duracaoAudio || '') : '',
+        situacao: item.situacao || 'ok'
+      });
+      continue;
+    }
+
+    if(item.tipo === 'musica'){
+      const ehAudioGravado = !!item.duracaoAudio;
+      const duracaoReal = item.duracao ? parseDuracaoParaSegundos(item.duracao)
+        : (item.duracaoAudio ? parseDuracaoParaSegundos(item.duracaoAudio) : 0);
+      if(ehAudioGravado){
+        if(atual){
+          atual.card = {
+            modo: 'audio',
+            titulo: item.titulo || '',
+            artista: item.artista || '',
+            artistaReal: true, // vem de um item "musica" de verdade (ex.: quem recitou) — entra na capa
+            duracaoLabel: item.duracao || item.duracaoAudio || ''
+          };
+          atual.segMusicaAudio += duracaoReal;
+        }
+        continue;
+      }
+      novoEvento({
+        tipoEvento: 'musica', chave: null, label: 'Música', cor: getBlocoCor('abertura'),
+        paragrafos: [], card: { modo:'musica', titulo:item.titulo||'', artista:item.artista||'', duracaoLabel:item.duracao||'' },
+        comentarios: [], segFala: 0, segMusicaAudio: duracaoReal, segIntervalo: 0,
+        situacao: item.situacao || 'ok'
+      });
+      continue;
+    }
+  }
+
+  eventos.forEach((ev,i)=>{
+    ev.numero = i+1;
+    ev.duracaoSegundos = ev.segFala + ev.segMusicaAudio + ev.segIntervalo;
+  });
+  return eventos;
 }
 
 function atualizarMarcadoresTempo(){
@@ -1319,7 +1477,7 @@ function atualizarMarcadoresTempo(){
     const marker = row.querySelector('.seq-time-marker');
     if(marker) marker.textContent = formatarSegundos(acumulado);
     if(row.dataset.tipo === 'bloco'){
-      acumulado += (contarPalavrasEditor(row.querySelector('.s-texto').value) / PALAVRAS_POR_MINUTO) * 60;
+      acumulado += (contarPalavrasParaDuracao(row.querySelector('.s-texto').value) / PALAVRAS_POR_MINUTO) * 60;
       const audioCampos = row.querySelector('.seq-audio-campos');
       if(audioCampos && audioCampos.style.display !== 'none'){
         acumulado += parseDuracaoParaSegundos(row.querySelector('.s-duracao-audio').value.trim());
@@ -1338,7 +1496,7 @@ function atualizarTotalTempo(){
   let segundosTexto = 0, segundosMusica = 0, segundosAudio = 0, musicasSemDuracao = 0;
   rows.forEach(row=>{
     if(row.dataset.tipo === 'bloco'){
-      segundosTexto += (contarPalavrasEditor(row.querySelector('.s-texto').value) / PALAVRAS_POR_MINUTO) * 60;
+      segundosTexto += (contarPalavrasParaDuracao(row.querySelector('.s-texto').value) / PALAVRAS_POR_MINUTO) * 60;
       const audioCampos = row.querySelector('.seq-audio-campos');
       if(audioCampos && audioCampos.style.display !== 'none'){
         const audioBruto = row.querySelector('.s-duracao-audio').value.trim();
@@ -1346,7 +1504,9 @@ function atualizarTotalTempo(){
       }
     } else {
       const bruto = row.querySelector('.s-duracao').value.trim();
-      if(bruto) segundosMusica += parseDuracaoParaSegundos(bruto);
+      const ehAudioMusica = row.querySelector('.s-musica-e-audio') && row.querySelector('.s-musica-e-audio').checked;
+      if(bruto && ehAudioMusica) segundosAudio += parseDuracaoParaSegundos(bruto);
+      else if(bruto) segundosMusica += parseDuracaoParaSegundos(bruto);
       else musicasSemDuracao++;
     }
   });
@@ -1369,7 +1529,7 @@ function atualizarTotalTempo(){
 }
 
 function atualizarContagemEditor(){
-  const palavras = contarPalavrasEditor(document.getElementById('editorTexto').value);
+  const palavras = contarPalavrasParaDuracao(document.getElementById('editorTexto').value);
   const minutos = palavras / PALAVRAS_POR_MINUTO;
   const mm = Math.floor(minutos);
   const ss = Math.round((minutos - mm) * 60);
@@ -1561,23 +1721,30 @@ document.getElementById('btnNovoBlocoFixo').addEventListener('click', ()=>{
 
 function lerSequenciaDoFormulario(){
   return [...document.querySelectorAll('#sequenciaRows .seq-row')].map(row=>{
+    const situacaoBtn = row.querySelector('.seq-situacao');
+    const situacao = situacaoBtn && situacaoBtn.dataset.situacao === 'obra' ? 'obra' : null;
     if(row.dataset.tipo === 'musica'){
-      return {
+      const item = {
         tipo: 'musica',
         titulo: row.querySelector('.s-titulo').value.trim(),
-        artista: row.querySelector('.s-artista').value.trim(),
-        duracao: row.querySelector('.s-duracao').value.trim()
+        artista: row.querySelector('.s-artista').value.trim()
       };
+      const dur = row.querySelector('.s-duracao').value.trim();
+      const ehAudio = row.querySelector('.s-musica-e-audio').checked;
+      if(ehAudio) item.duracaoAudio = dur; else item.duracao = dur;
+      if(situacao) item.situacao = situacao;
+      return item;
     }
     const chave = row.querySelector('.s-chave').value;
     const item = { tipo:'bloco', chave, texto: row.querySelector('.s-texto').value };
     if(chave === 'extra') item.nome = row.querySelector('.seq-nome-extra').value.trim();
     const audioCampos = row.querySelector('.seq-audio-campos');
-    const temAudio = chave === 'doutora' || (audioCampos && audioCampos.style.display !== 'none');
+    const temAudio = chave === 'doutora' || chave === 'comercial' || (audioCampos && audioCampos.style.display !== 'none');
     if(temAudio){
       item.tema = row.querySelector('.seq-tema-doutora').value.trim();
       item.duracaoAudio = row.querySelector('.s-duracao-audio').value.trim();
     }
+    if(situacao) item.situacao = situacao;
     return item;
   }).filter(item => item.tipo === 'musica' ? item.titulo : true);
 }
@@ -1797,97 +1964,93 @@ function imprimirEdicao(id){
     (e.musicas||[]).forEach(m=> roteiro.push({ tipo:'musica', titulo:m.titulo||'', artista:m.artista||'' }));
   }
 
-  // Agrupa a sequência real em "páginas": cada bloco inicia uma página nova, e toda música
-  // que vem logo em seguida (antes do próximo bloco) entra na mesma página — é assim que fica
-  // claro, olhando o roteiro impresso, que música toca depois de qual texto.
-  const paginas = [];
-  let atual = null;
-  roteiro.forEach(item=>{
-    if(item.tipo === 'bloco'){
-      atual = {
-        chave: item.chave,
-        label: item.chave === 'extra' ? (item.nome || 'Bloco avulso') : getBlocoLabel(item.chave),
-        cor: getBlocoCor(item.chave),
-        texto: item.texto || '',
-        tema: item.tema || '',
-        duracaoAudio: item.duracaoAudio || '',
-        musicas: []
-      };
-      paginas.push(atual);
-    } else if(item.tipo === 'musica'){
-      if(!atual){
-        // Música antes de qualquer bloco (raro) — abre uma página só pra ela.
-        atual = { chave:null, label:'Abertura Musical', cor:'#555', texto:'', musicas:[] };
-        paginas.push(atual);
-      }
-      atual.musicas.push(item);
+  // Cascata: um evento por linha (bloco, música ou intervalo) — ver construirEventosDoRoteiro.
+  const eventos = construirEventosDoRoteiro(roteiro);
+
+  // ---- Relógio acumulado (fim de cada evento) + totais por categoria ----
+  let acumulado = 0;
+  let segFalaTotal = 0, segMusicaTotal = 0, segIntervaloTotal = 0;
+  eventos.forEach(ev=>{
+    acumulado += ev.duracaoSegundos;
+    ev.fimFormatado = formatarSegundos(acumulado);
+    segFalaTotal += ev.segFala;
+    segMusicaTotal += ev.segMusicaAudio;
+    segIntervaloTotal += ev.segIntervalo;
+  });
+  const totalGeralSegundos = segFalaTotal + segMusicaTotal + segIntervaloTotal;
+
+  function labelProgramaCapa(ev){
+    const num = String(ev.numero).padStart(2,'0');
+    if(ev.tipoEvento === 'musica'){
+      const titArt = [ev.card.titulo, ev.card.artista].filter(Boolean).join(' - ');
+      return `${num} — Música: ${escapeHtml(titArt)}${ev.card.duracaoLabel? ' ('+escapeHtml(ev.card.duracaoLabel)+')':''}`;
     }
-  });
+    let base = `${num} — ${escapeHtml(ev.label)}`;
+    if(ev.card && ev.card.modo === 'audio'){
+      const titArt = ev.card.artistaReal
+        ? [ev.card.titulo, ev.card.artista].filter(Boolean).join(' - ')
+        : (ev.card.titulo || '');
+      base += ` · 🎙️ Áudio gravado: ${escapeHtml(titArt)}${ev.card.duracaoLabel? ' ('+escapeHtml(ev.card.duracaoLabel)+')':''}`;
+    }
+    return base;
+  }
 
-  // ---- Marcador de tempo previsto de início de cada bloco (locução + músicas acumuladas) ----
-  let acumuladoResumo = 0;
-  const marcadoresTempo = paginas.map(p=>{
-    const inicio = acumuladoResumo;
-    acumuladoResumo += (contarPalavrasEditor(p.texto) / PALAVRAS_POR_MINUTO) * 60;
-    if(p.duracaoAudio) acumuladoResumo += parseDuracaoParaSegundos(p.duracaoAudio);
-    p.musicas.forEach(m=>{ if(m.duracao) acumuladoResumo += parseDuracaoParaSegundos(m.duracao); });
-    return inicio;
-  });
+  // ---- Folha de rosto: tabela de 3 colunas (⏱ | Programa | Situação) ----
+  const linhasResumo = eventos.map(ev => `<tr>
+      <td class="thora">${ev.fimFormatado}</td>
+      <td class="programa">${labelProgramaCapa(ev)}</td>
+      <td class="situacao">${ev.situacao === 'obra' ? '🚧' : '✅'}</td>
+    </tr>`).join('');
 
-  // ---- Folha de rosto: tabela-resumo na ordem real de execução (bloco + música(s) que segue) ----
-  const linhasResumo = paginas.map((p,i)=>{
-    const musicaHtml = p.musicas.length
-      ? p.musicas.map(m=>`🎵 ${escapeHtml([m.titulo,m.artista].filter(Boolean).join(' — '))}${m.duracao ? ' <span style="color:#999;">('+escapeHtml(m.duracao)+')</span>' : ''}`).join('<br>')
-      : '<span style="color:#bbb;">—</span>';
-    const audioHtml = p.chave === 'comercial'
-      ? `📢 Intervalo comercial${p.duracaoAudio? ' ('+escapeHtml(p.duracaoAudio)+')':''}`
-      : (p.duracaoAudio || p.tema
-        ? `🎙️ Áudio gravado${p.tema? ': '+escapeHtml(p.tema):''}${p.duracaoAudio? ' ('+escapeHtml(p.duracaoAudio)+')':''}`
-        : '');
-    return `<tr>
-      <td class="thora">${formatarSegundos(marcadoresTempo[i])}</td>
-      <td class="num">${String(i+1).padStart(2,'0')}</td>
-      <td><span class="btitulo">${escapeHtml(p.label)}</span></td>
-      <td class="bmusica">${[musicaHtml, audioHtml].filter(Boolean).join('<br>') || '<span style="color:#bbb;">—</span>'}</td>
-    </tr>`;
-  }).join('');
+  const totalFormatado = formatarSegundos(totalGeralSegundos);
+  const rodapeTotais = `<div class="totais-programa">⏱ Tempo estimado do programa: <strong>${totalFormatado}</strong> ` +
+    `(fala ${formatarSegundos(segFalaTotal)} · música ${formatarSegundos(segMusicaTotal)} · intervalos ${formatarSegundos(segIntervaloTotal)}) ` +
+    `— texto a ${PALAVRAS_POR_MINUTO} palavras/min</div>`;
 
-  // ---- Uma .page por bloco (com as músicas que tocam logo depois dele, na ordem real) ----
-  const paginasHtml = paginas.map((p,i)=>{
-    const paragrafos = p.texto.trim()
-      ? p.texto.trim().split(/\n{2,}/).map(par=>`<p>${aplicarMarcacaoVermelha(escapeHtml(par).replace(/\n/g,'<br>'))}</p>`).join('')
-      : '';
-    const musicasHtml = p.musicas.map(m=>{
-      const titulo = (m.titulo||'').trim();
-      return `<div class="musica-box">
-        <div class="rotulo">🎵 ENTRA MÚSICA — ${escapeHtml(titulo.toUpperCase())}${m.duracao ? ' · '+escapeHtml(m.duracao) : ''}</div>
-        <span class="nome-musica">${escapeHtml(titulo)}</span>
-        <div class="artista">${escapeHtml(m.artista||'')}</div>
+  // ---- Uma .page por evento ----
+  const paginasHtml = eventos.map(ev=>{
+    const paragrafosPrincipais = ev.paragrafos
+      .map(txt => txt.trim() ? txt.trim().split(/\n{2,}/).map(par=>`<p>${aplicarMarcacaoVermelha(escapeHtml(par).replace(/\n/g,'<br>'))}</p>`).join('') : '')
+      .join('');
+    const comentariosHtml = ev.comentarios
+      .map(txt => txt.trim() ? txt.trim().split(/\n{2,}/).map(par=>`<p>${aplicarMarcacaoVermelha(escapeHtml(par).replace(/\n/g,'<br>'))}</p>`).join('') : '')
+      .join('');
+
+    let cardHtml = '';
+    if(ev.tipoEvento === 'intervalo'){
+      cardHtml = `<div class="musica-box" style="border-left-color:#c0392b;">
+        <div class="rotulo" style="color:#c0392b;">🔔 INTERVALO${ev.duracaoIntervaloLabel ? ' · '+escapeHtml(ev.duracaoIntervaloLabel) : ''}</div>
       </div>`;
-    }).join('');
-    const comercialBoxHtml = p.chave === 'comercial' ? `<div class="musica-box" style="border-left-color:#546e7a;">
-        <div class="rotulo">📢 INTERVALO COMERCIAL${p.duracaoAudio? ' · '+escapeHtml(p.duracaoAudio):''}</div>
-        <span class="nome-musica">Intervalo comercial</span>
-      </div>` : '';
-    const audioBoxHtml = (p.chave !== 'comercial' && (p.duracaoAudio || p.tema)) ? `<div class="musica-box" style="border-left-color:#7c4dff;">
-        <div class="rotulo">🎙️ ENTRA ÁUDIO GRAVADO${p.duracaoAudio? ' · '+escapeHtml(p.duracaoAudio):''}</div>
-        <span class="nome-musica">${escapeHtml(p.tema || '(descrição não informada)')}</span>
-        <div class="artista">${p.chave === 'doutora' ? 'Conversa com a psicóloga' : 'Gravação externa'} — não é locução ao vivo</div>
-      </div>` : '';
+    } else if(ev.card && ev.card.modo === 'musica'){
+      const titulo = (ev.card.titulo||'').trim();
+      cardHtml = `<div class="musica-box">
+        <div class="rotulo">🎵 ENTRA MÚSICA — ${escapeHtml(titulo.toUpperCase())}${ev.card.duracaoLabel ? ' · '+escapeHtml(ev.card.duracaoLabel) : ''}</div>
+        <span class="nome-musica">${escapeHtml(titulo)}</span>
+        <div class="artista">${escapeHtml(ev.card.artista||'')}</div>
+      </div>`;
+    } else if(ev.card && ev.card.modo === 'audio'){
+      cardHtml = `<div class="musica-box" style="border-left-color:#7c4dff;">
+        <div class="rotulo">🎙️ ENTRA ÁUDIO GRAVADO${ev.card.duracaoLabel ? ' · '+escapeHtml(ev.card.duracaoLabel) : ''}</div>
+        <span class="nome-musica">${escapeHtml(ev.card.titulo || '(descrição não informada)')}</span>
+        <div class="artista">${escapeHtml(ev.card.artista||'')} — não é locução ao vivo</div>
+      </div>`;
+    }
+
+    const num = String(ev.numero).padStart(2,'0');
+    const tituloCabecalho = ev.tipoEvento === 'musica' ? 'Música' : ev.label;
     return `<div class="page">
-      <div class="top-header" style="background:${p.cor};">
+      <div class="top-header" style="background:${ev.cor};">
         <div class="header-compact">
           <div class="header-left">
-            <span class="header-bloco-num">Bloco ${String(i+1).padStart(2,'0')}</span>
-            <span class="header-titulo">${escapeHtml(p.label)}</span>
+            <span class="header-bloco-num">${num}</span>
+            <span class="header-titulo">— ${escapeHtml(tituloCabecalho)}</span>
           </div>
         </div>
       </div>
       <div class="content">
-        ${paragrafos}
-        ${audioBoxHtml}
-        ${comercialBoxHtml}
-        ${musicasHtml}
+        ${paragrafosPrincipais}
+        ${cardHtml}
+        ${comentariosHtml}
       </div>
       <div class="rodape">
         <span>Vila Brasil${e.tema? ' — '+escapeHtml(e.tema):''}</span>
@@ -1912,8 +2075,9 @@ function imprimirEdicao(id){
   .top-header{ color:#fff; padding:9px 20px; }
   .header-compact{ display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px 14px; }
   .header-left{ display:flex; align-items:baseline; gap:10px; }
-  .header-bloco-num{ font-size:10px; letter-spacing:1px; opacity:.75; text-transform:uppercase; white-space:nowrap; }
-  .header-titulo{ font-size:19px; font-weight:700; line-height:1.1; }
+  .header-bloco-num{ font-size:14px; letter-spacing:1px; opacity:.75; white-space:nowrap; }
+  .header-titulo{ font-size:15px; font-weight:700; line-height:1.1; letter-spacing:.5px; text-transform:uppercase; }
+  .page.folha-rosto .header-titulo{ font-size:19px; text-transform:none; letter-spacing:normal; }
   .content{ padding:32px; }
   h1.titulo-programa{ font-size:30px; margin:0 0 6px 0; color:#2c3e50; }
   .chamada{ font-style:italic; color:#555; margin-bottom:24px; font-size:19px; }
@@ -1921,11 +2085,11 @@ function imprimirEdicao(id){
   .rotulo-secao{ font-size:13px; letter-spacing:1px; color:#8a8a8a; font-weight:600; margin-bottom:14px; }
   table.roteiro{ width:100%; border-collapse:collapse; font-size:15px; }
   table.roteiro th{ text-align:left; font-size:12px; letter-spacing:.5px; color:#999; padding:8px 6px; border-bottom:1px solid #eee; }
-  table.roteiro td{ padding:12px 6px; border-bottom:1px solid #f0f0f0; vertical-align:top; }
-  table.roteiro td.num{ color:#999; width:28px; }
-  table.roteiro td.thora, table.roteiro th.thora{ color:#2c3e50; font-weight:700; font-family:'Courier New',monospace; width:52px; }
-  table.roteiro .btitulo{ font-weight:600; color:#1a1a1a; }
-  table.roteiro .bmusica{ font-size:13px; font-style:italic; color:#555; line-height:1.5; }
+  table.roteiro td{ padding:10px 6px; border-bottom:1px solid #f0f0f0; vertical-align:top; }
+  table.roteiro td.thora, table.roteiro th.thora{ color:#2c3e50; font-weight:700; font-family:'Courier New',monospace; width:62px; }
+  table.roteiro td.programa{ color:#1a1a1a; }
+  table.roteiro td.situacao, table.roteiro th.situacao{ width:70px; text-align:center; font-size:16px; }
+  .totais-programa{ margin-top:16px; padding-top:12px; border-top:1px solid #eee; font-size:14px; color:#444; }
   .musica-box{ background:var(--musica-bg); border-left:4px solid var(--musica-border); padding:10px 14px; margin:12px 0; border-radius:0 6px 6px 0; }
   .musica-box .rotulo{ font-size:11px; letter-spacing:1px; color:#7c4dff; font-weight:700; margin-bottom:4px; }
   .musica-box .nome-musica{ font-weight:700; font-size:15px; display:inline-block; }
@@ -1972,9 +2136,10 @@ function imprimirEdicao(id){
     <div class="chamada">${escapeHtml(e.tema||'')}</div>
     <div class="rotulo-secao">ROTEIRO COMPLETO · LOCUÇÃO + MÚSICAS · Exibição: ${formatDataBR(e.data)}</div>
     <table class="roteiro">
-      <tr><th class="thora">⏱</th><th class="num">#</th><th>Bloco</th><th>Música</th></tr>
+      <tr><th class="thora">⏱</th><th>Programa</th><th class="situacao">Situação</th></tr>
       ${linhasResumo}
     </table>
+    ${rodapeTotais}
   </div>
   <div class="rodape"><span>Vila Brasil</span><span>Natan Ferreira</span></div>
 </div>
