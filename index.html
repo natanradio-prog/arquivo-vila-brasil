@@ -1857,7 +1857,7 @@ function renderLista(){
   }
 
   document.getElementById('countTag').textContent =
-    `${lista.length} edição${lista.length===1?'':'ões'}`;
+    lista.length===1 ? '1 edição' : `${lista.length} edições`;
 
   if(lista.length===0){
     container.innerHTML = `<div class="empty-state">
@@ -1902,7 +1902,7 @@ function renderLista(){
           <div style="flex:1; min-width:200px;">
             <div class="card-tema">${escapeHtml(e.tema)}</div>
             <div class="card-meta">Exibição: ${formatDataBR(e.data)} ${e.numero? '· Edição '+escapeHtml(e.numero):''}${duracaoHtml ? ' · '+duracaoHtml : ''}</div>
-            <button type="button" class="status-chip ${e.statusEdicao==='pronta'?'pronta':'elaboracao'}" onclick="alternarStatusEdicao('${e.id}')" title="Clique pra alternar entre terminada e em elaboração">${e.statusEdicao==='pronta'?'✅ Terminada':'🚧 Em elaboração'}</button>
+            <button type="button" class="status-chip ${statusEdicaoEfetivo(e).pronta?'pronta':'elaboracao'}" onclick="alternarStatusEdicao('${e.id}')" title="Clique pra alternar entre terminada e em elaboração">${statusEdicaoEfetivo(e).pronta?'✅ Terminada':'🚧 Em elaboração'}${statusEdicaoEfetivo(e).emRevisao?` · ${statusEdicaoEfetivo(e).emRevisao} bloco${statusEdicaoEfetivo(e).emRevisao===1?'':'s'} em revisão`:''}</button>
           </div>
           <div class="card-actions">
             <button class="btn btn-ghost btn-sm" style="color:var(--brass); border-color:var(--brass);" onclick="imprimirEdicao('${e.id}')">Imprimir</button>
@@ -1920,9 +1920,20 @@ function renderLista(){
   }).join('');
 }
 
+// Qualquer item 🚧 no roteiro força "em elaboração"; senão vale a marcação manual da edição.
+function statusEdicaoEfetivo(e){
+  const emRevisao = Array.isArray(e.roteiro) ? e.roteiro.filter(i=>i && i.situacao==='obra').length : 0;
+  return { emRevisao, pronta: emRevisao===0 && e.statusEdicao==='pronta' };
+}
+
 function alternarStatusEdicao(id){
   const e = state.edicoes.find(x=>x.id===id);
   if(!e) return;
+  const st = statusEdicaoEfetivo(e);
+  if(st.emRevisao){
+    alert(`Esta edição tem ${st.emRevisao} bloco${st.emRevisao===1?'':'s'} marcado${st.emRevisao===1?'':'s'} com 🚧. Abra "Editar" e marque ✅ em todos pra poder dar como terminada.`);
+    return;
+  }
   e.statusEdicao = e.statusEdicao === 'pronta' ? 'elaboracao' : 'pronta';
   persist();
 }
